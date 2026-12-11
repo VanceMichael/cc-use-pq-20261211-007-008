@@ -99,10 +99,13 @@ export class IntakeService {
     } catch (error) {
       if (!(error instanceof FormatError) || error.code !== 'not-found') throw error;
     }
-    return checkReceipt(receipt, lot);
+    return checkReceipt(receipt, lot, Boolean(lot && this.checkpoint.hold(receipt.lot)));
   }
 
   receipt(lot: string) {
+    if (this.checkpoint.hold(lot)) {
+      throw new FormatError('held-under-review', 'the sample is held pending a merge dispute and cannot issue a receipt');
+    }
     return issueReceipt(this.checkpoint.lot(lot));
   }
 
@@ -117,6 +120,10 @@ export class IntakeService {
 
   lots() {
     return this.checkpoint.lots();
+  }
+
+  holds() {
+    return this.checkpoint.holdList();
   }
 
   handoff(manifest: unknown, prior?: unknown) {

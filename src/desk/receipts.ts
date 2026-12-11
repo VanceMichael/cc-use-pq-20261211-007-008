@@ -88,9 +88,9 @@ export function issueReceipt(lot: Lot): Receipt {
   return {...body, digest: bodyDigest(body)};
 }
 
-export type ReceiptStatus = 'current' | 'withdrawn' | 'unknown' | 'changed' | 'invalid';
+export type ReceiptStatus = 'current' | 'withdrawn' | 'unknown' | 'changed' | 'invalid' | 'under-review';
 
-export function checkReceipt(receipt: Receipt, lot: Lot | undefined): ReceiptStatus {
+export function checkReceipt(receipt: Receipt, lot: Lot | undefined, underReview = false): ReceiptStatus {
   try {
     if (!receipt || receipt.schema !== 1 || receipt.digest !== bodyDigest(receipt)) return 'invalid';
   } catch (error) {
@@ -104,5 +104,6 @@ export function checkReceipt(receipt: Receipt, lot: Lot | undefined): ReceiptSta
       ? 'withdrawn' : 'changed';
   }
   if (lotPhase(lot) !== 'qualified') return 'changed';
-  return issueReceipt(lot).digest === receipt.digest ? 'current' : 'changed';
+  if (issueReceipt(lot).digest !== receipt.digest) return 'changed';
+  return underReview ? 'under-review' : 'current';
 }

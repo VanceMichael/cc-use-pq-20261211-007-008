@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {open, readFile, rename, unlink} from 'node:fs/promises';
+import {open, readFile, rename, unlink, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {FormatError} from '../wire/bytes.js';
 import {Checkpoint} from './checkpoint.js';
 import {validateDeclaration} from '../wire/export.js';
 import {IntakeService} from './service.js';
+import {loadResolutions, mergeDesks, resolveDeskInput, type MergeReport} from './merge.js';
 
 const MAX_JOURNAL_BYTES = 20 * 1024 * 1024;
 
@@ -84,4 +85,22 @@ export async function receiveExport(file: string, exportFile: string, declaratio
 
 export async function readReceiptFile(path: string): Promise<unknown> {
   return JSON.parse(await readFile(path, 'utf8')) as unknown;
+}
+
+/**
+ * Merge two frozen desk journals into a new ledger. The source ledgers are never modified,
+ * and the result is replayable: re-running the merge on the same inputs yields the same
+ * ledger digest and report, regardless of the argument order.
+ */
+export async function mergeLedgers(primaryPath: string, disasterPath: string, outputPath: string,
+                                   resolutionPath?: string): Promise<MergeReport> {
+  const [primaryService, disasterService] = await Promise.all([readDesk(primaryPath), readDesk(disasterPath)]);
+  const resolutions = resolutionPath ? loadResolutions(await readReceiptFile(resolutionPath)) : undefined;
+  const {checkpoint, report} = mergeDesks(
+    resolveDeskInput('primary', Checkpoint.parse(primaryService.serialize())),
+    resolveDeskInput('disaster-recovery', Checkpoint.parse(disasterService.serialize())),
+    resolutions,
+  );
+  await writeFile(outputPath, checkpoint.serialize(), {flag: 'wx', mode: 0o600});
+  return report;
 }

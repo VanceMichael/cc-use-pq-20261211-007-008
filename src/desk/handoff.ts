@@ -1,9 +1,9 @@
 import {FormatError, identifier, sha256} from '../wire/bytes.js';
-import {Checkpoint} from './checkpoint.js';
+import {Checkpoint, type HoldRecord} from './checkpoint.js';
 import {activeRound, lotPhase, type Lot} from '../lab/lots.js';
 import {issueReceipt, type Receipt} from './receipts.js';
 
-type HoldReason = 'unknown-lot' | 'unclosed' | 'failed' | 'withdrawn' | 'outside-consignment';
+type HoldReason = 'unknown-lot' | 'unclosed' | 'failed' | 'withdrawn' | 'outside-consignment' | 'under-review';
 type Document = {lot: string; round: number; decisionSerial: number; receipt: Receipt};
 type Hold = {lot: string; reason: HoldReason; round?: number; detail?: string};
 
@@ -52,10 +52,14 @@ function locate(checkpoint: Checkpoint, lot: string): Lot | undefined {
   }
 }
 
-function check(lot: Lot | undefined, lotID: string): {hold: Hold} | {document: Document} {
+function check(lot: Lot | undefined, lotID: string, hold?: HoldRecord): {hold: Hold} | {document: Document} {
   if (!lot) return {hold: {lot: lotID, reason: 'unknown-lot'}};
   const round = activeRound(lot);
   const base = {lot: lotID, round: round.number};
+  if (hold) {
+    return {hold: {...base, reason: 'under-review',
+                   detail: hold.reasons.join(', ')}};
+  }
   switch (lotPhase(lot)) {
     case 'collecting':
       return {hold: {...base, reason: 'unclosed'}};
@@ -72,7 +76,7 @@ export function makeHandoff(checkpoint: Checkpoint, manifest: Consignment): Hand
   const documents: Document[] = [];
   const holds: Hold[] = [];
   for (const lotID of manifest.lots) {
-    const outcome = check(locate(checkpoint,lotID),lotID);
+    const outcome = check(locate(checkpoint,lotID),lotID,checkpoint.hold(lotID));
     if ('hold' in outcome) holds.push(outcome.hold);
     else documents.push(outcome.document);
   }

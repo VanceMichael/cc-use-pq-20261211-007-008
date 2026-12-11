@@ -3,8 +3,11 @@ import {encodeFixture} from '../wire/fixture.js';
 import {pathToFileURL} from 'node:url';
 import {IntakeService} from './service.js';
 import {encode, type Examination} from '../wire/examination.js';
-import {readDesk, readReceiptFile, receiveExport} from './files.js';
+import {readDesk, readReceiptFile, receiveExport, mergeLedgers} from './files.js';
 import {type Receipt} from './receipts.js';
+import {mergeDesks, resolveDeskInput} from './merge.js';
+import {Checkpoint} from './checkpoint.js';
+import {sha256} from '../wire/bytes.js';
 
 const EXAMPLE_LOT = 'LOT-2026-01';
 const DEMO_EVENTS: Examination[] = [
@@ -41,10 +44,33 @@ export async function run(argv: readonly string[]): Promise<unknown> {
     await writeFile(identifier, buffer, {flag:'wx'});
     return header;
   }
+  if (action === 'stamp' && ledger && (identifier === 'primary' || identifier === 'disaster-recovery')
+      && argv.length === 3) {
+    const service = await readDesk(ledger);
+    const checkpoint = Checkpoint.parse(service.serialize());
+    checkpoint.markDesk(identifier);
+    await writeFile(ledger, checkpoint.serialize(), {mode: 0o600});
+    return {ledger, desk: identifier, digest: sha256(checkpoint.serialize())};
+  }
+  if (action === 'merge' && ledger && identifier && declaration && (argv.length === 4 || argv.length === 5)) {
+    return mergeLedgers(ledger, identifier, declaration, argv.length === 5 ? argv[4] : undefined);
+  }
+  if (action === 'conflicts' && ledger && identifier && argv.length === 3) {
+    const [primaryService, disasterService] = await Promise.all([readDesk(ledger), readDesk(identifier)]);
+    return mergeDesks(
+      resolveDeskInput('primary', Checkpoint.parse(primaryService.serialize())),
+      resolveDeskInput('disaster-recovery', Checkpoint.parse(disasterService.serialize())),
+    ).report.conflicts;
+  }
+  if (action === 'holds' && ledger && !identifier && argv.length === 2) {
+    return (await readDesk(ledger)).holds();
+  }
   if (action === 'inspect' && ledger && argv.length <= 5) {
     return (await readDesk(ledger)).inspect(argv.slice(2));
   }
-  if (!ledger || argv.length > (action === 'ingest' || action === 'handoff' ? 4 : 3)) throw new Error('usage: demo | fixture JSONL EXPORT BATCH | inspect LEDGER ACTION | ingest LEDGER EXPORT [DECLARATION] | list LEDGER | status/receipt/evidence LEDGER LOT | verify LEDGER JSON');
+  if (!ledger || argv.length > (action === 'ingest' || action === 'handoff' ? 4 : 3)) {
+    throw new Error('usage: demo | fixture JSONL EXPORT BATCH | ingest LEDGER EXPORT [DECLARATION] | stamp LEDGER primary|disaster-recovery | merge PRIMARY DR OUTPUT [RESOLUTION] | conflicts PRIMARY DR | holds LEDGER | inspect LEDGER ACTION | list LEDGER | status/receipt/evidence LEDGER LOT | verify LEDGER JSON');
+  }
   if (action === 'ingest' && identifier) return receiveExport(ledger, identifier, declaration);
   const service = await readDesk(ledger);
   if (action === 'handoff' && identifier) {
